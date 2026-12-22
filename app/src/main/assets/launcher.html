@@ -367,10 +367,14 @@ const WALLS=[
 ];
 const ACCS=['#0067c0','#c9a96e','#e2b4a6','#4fc7a2','#b49cf5','#e4e2dd','#c42b6a'];
 const LOOKS={w11:{wall:0,acc:0,dark:''},lux:{wall:1,acc:1,dark:'dark'}};
-const DEF={isz:54,labels:true,square:true,tbAlign:'center',tki:'normal',search:true,popup:false,wsize:'M',hideStatus:true,swipe:true,blur:true,anim:true};
+const DEF={isz:54,labels:true,square:true,tbAlign:'center',tki:'normal',search:true,popup:true,wsize:'M',hideStatus:true,swipe:true,blur:true,anim:true};
 let S={look:'w11',wall:0,dark:'',acc:0,...DEF,desk:null,pins:null,spins:null,hint:false};
 try{const v=JSON.parse(localStorage.getItem('desk.v1')||'null');if(v)S={...S,...v}}catch(_){}
 const save=()=>{try{localStorage.setItem('desk.v1',JSON.stringify(S))}catch(_){}};
+if((S.v||0)<2){S.popup=true;S.v=2;save()}
+function ffInfo(){if(!A||!A.freeform)return null;try{return JSON.parse(A.freeform())}catch(_){return null}}
+const ffReady=f=>!!f&&(f.feature||f.setting);
+let ffWarned=false;
 
 /* ---------- apps ---------- */
 let APPS=[];const BY={};
@@ -410,6 +414,7 @@ function launch(a,mode){
   r=[x,y,x+w,y+h].map(v=>Math.round(v*dpr));
  }
  try{A.launch(a.pkg,a.cls,pop,r[0],r[1],r[2],r[3])}catch(e){toast('Could not open '+a.label)}
+ if(pop&&!ffWarned){const f=ffInfo();if(f&&!ffReady(f)){ffWarned=true;setTimeout(()=>toast('Pop-up windows need a phone setting. See Launcher settings, Opening apps'),400)}}
 }
 function toggleIn(k,id){S[k]=S[k].includes(id)?S[k].filter(x=>x!==id):[...S[k],id];save();drawDesk();drawBar();if(!startP.hidden)drawStart()}
 function appMenu(a){
@@ -606,6 +611,7 @@ function openSettingsWin(){openWin('settings','Launcher settings',w=>{
  <h4>Opening apps</h4>
  ${tg('popup','Open apps in pop-up windows','Tapping an app opens it in a movable window, where your phone allows it')}
  <div class="lbl">Pop-up window size</div>${seg('wsize',[['S','Small'],['M','Medium'],['L','Large']])}
+ ${(()=>{const f=ffInfo();if(!f)return'';const ok=ffReady(f);return`<p class="note" style="margin:10px 0 6px">${ok?'Your phone reports that it supports app windows.':'Your phone hasn\'t turned on app windows for launchers yet.'} If apps still open full screen, turn on <b>Enable freeform windows</b> and <b>Force activities to be resizable</b> in Developer options, then restart the phone.</p><button class="tg" data-dev><span>Open Developer options<small>If you don't see it, tap Build number 7 times in Settings, About phone, Software information</small></span>${ic('fwd')}</button>`})()}
  <h4>Screen</h4>
  ${tg('hideStatus','Hide the notification bar','Swipe down from the top edge to see it for a moment')}
  ${tg('swipe','Swipe gestures on the desktop','Swipe up for Start, down for notifications')}
@@ -623,6 +629,7 @@ function openSettingsWin(){openWin('settings','Launcher settings',w=>{
   b.querySelectorAll('[data-w]').forEach(x=>x.onclick=()=>{S.wall=+x.dataset.w;save();applyLook();draw()});
   b.querySelectorAll('[data-c]').forEach(x=>x.onclick=()=>{S.acc=+x.dataset.c;save();applyLook();draw()});
   const r=b.querySelector('#iszR');r.oninput=()=>{S.isz=+r.value;b.querySelector('#iszV').textContent=r.value;applyLook()};r.onchange=save;
+  b.querySelector('[data-dev]')&&(b.querySelector('[data-dev]').onclick=()=>A.devOptions());
   b.querySelector('[data-home]').onclick=()=>A?A.homeSettings():toast('Opens the home app choice');
   b.querySelector('[data-hint]').onclick=()=>{$('#hint').hidden=false};
   b.querySelector('[data-rst]').onclick=()=>{Object.assign(S,DEF);save();applyLook();drawAll();draw();toast('Layout options reset')};

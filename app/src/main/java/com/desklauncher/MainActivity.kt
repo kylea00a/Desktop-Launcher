@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -52,6 +53,8 @@ class MainActivity : Activity() {
     private val io = Executors.newFixedThreadPool(3)
     private var statusHidden = true
     private var lastInsets: WindowInsets? = null
+    /** Whether the system took our request for a free-floating window on the last pop-up launch. */
+    private var windowModeSet: Boolean? = null
 
     private val icons = object : LruCache<String, ByteArray>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
@@ -264,11 +267,12 @@ class MainActivity : Activity() {
                 val o = ActivityOptions.makeBasic()
                 o.setLaunchBounds(bounds)
                 // Ask for a free-floating window where the system allows it (Samsung pop-up view).
-                try {
+                windowModeSet = try {
                     ActivityOptions::class.java
                         .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
                         .invoke(o, 5)
-                } catch (_: Throwable) {}
+                    true
+                } catch (_: Throwable) { false }
                 opts = o.toBundle()
             }
             getSystemService(LauncherApps::class.java)
@@ -344,6 +348,23 @@ class MainActivity : Activity() {
                 .put("chg", charging)
                 .toString()
         }
+
+        /** What the phone says about free-floating app windows, for the settings screen. */
+        @JavascriptInterface
+        fun freeform(): String {
+            fun global(name: String) = try { Settings.Global.getInt(contentResolver, name, 0) != 0 } catch (_: Exception) { false }
+            return JSONObject()
+                .put("feature", packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT))
+                .put("setting", global("enable_freeform_support"))
+                .put("force", global("force_resizable_activities"))
+                .put("mode", windowModeSet ?: JSONObject.NULL)
+                .put("brand", Build.MANUFACTURER)
+                .put("sdk", Build.VERSION.SDK_INT)
+                .toString()
+        }
+
+        @JavascriptInterface
+        fun devOptions() = start(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
 
         @JavascriptInterface
         fun vibrate() { main.post { web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
