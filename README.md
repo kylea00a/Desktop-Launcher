@@ -1,0 +1,32 @@
+# Desk Launcher
+
+A Windows-style desktop home screen for Android phones, made for touch: a desktop with
+app icons, a taskbar with a Start button, a Start menu with search and all your apps,
+long-press menus in place of right-click, and a calendar flyout on the clock.
+
+## Install
+
+1. Open the latest release on your phone and download the `.apk`.
+2. Open the file. Android asks to allow installs from your browser the first time.
+3. Open Desk Launcher, then tap **Make it my home screen** and pick it.
+
+Every push to `main` builds a new release. Each build uses the same signing key, so a new
+version installs over the old one.
+
+## How it works
+
+- `app/src/main/assets/launcher.html` draws the whole launcher (desktop, taskbar, Start
+  menu, settings window).
+- `MainActivity.kt` hosts it in a WebView and gives it what a web page can't do: the list
+  of installed apps, their icons (served from `https://desk.icons/...`), launching apps
+  full screen or in a pop-up window, opening system screens, and hiding the status bar.
+
+## Options
+
+Long-press the desktop and pick **Launcher settings**: style (Windows or Luxury glass),
+wallpaper (or your phone's own), accent color, theme, icon size and shape, taskbar
+alignment and icon size, pop-up windows and their size, hiding the notification bar,
+swipe gestures, and transparency and animation effects.
+
+`app/debug.keystore` is a throwaway debug key with the standard `android` password, kept
+in the repo so updates install over each other. Use your own key for anything you publish.
