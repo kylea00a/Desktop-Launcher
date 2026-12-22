@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -15,7 +16,6 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -26,10 +26,12 @@ import android.widget.Toast
 import kotlin.math.abs
 
 /**
- * Experiment: draws a Windows-style title bar (minimize, maximize, close) on top of each
- * pop-up app window. Android doesn't let one app control another app's window, so each button
- * looks for Samsung's own pop-up control with the same meaning and presses it, and dragging the
- * bar drags Samsung's handle. If Samsung changes its pop-up frame, this can stop working.
+ * Experiment: draws a Windows-style title bar (minimize, maximize, close) above each pop-up app
+ * window. Android doesn't let one app control another app's window, so each button reveals
+ * Samsung's own pop-up controls (by tapping the window's handle) and presses the matching one,
+ * and dragging the bar drags Samsung's handle along with your finger. While it injects these
+ * touches, the bar lets touches pass through so they reach Samsung's frame and not the bar.
+ * Each attempt is written to a short report that Launcher settings can show and copy.
  */
 class WindowBarService : AccessibilityService() {
 
@@ -45,7 +47,7 @@ class WindowBarService : AccessibilityService() {
     ) {
         var pkg = ""
         val bounds = Rect()
-        var dragging = false
+        var busy = false
     }
 
     override fun onServiceConnected() {
@@ -72,11 +74,16 @@ class WindowBarService : AccessibilityService() {
 
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
 
+    /** Samsung draws its frame (with the handle) just above what Android reports as the window's top. */
+    private fun frameH() = dp(14f)
+    private fun barH() = dp(34f)
+    private fun handle(bar: Bar) = PointF(bar.bounds.centerX().toFloat(), (bar.bounds.top - dp(6f)).toFloat())
+
     private fun screen(): Rect =
         if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds
         else Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
 
-    /** Finds the floating app windows on screen and keeps one bar on top of each. */
+    /** Finds the floating app windows on screen and keeps one bar above each. */
     private fun refresh() {
         if (!::wm.isInitialized) return
         val scr = screen()
@@ -86,14 +93,13 @@ class WindowBarService : AccessibilityService() {
             if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val b = Rect()
             w.getBoundsInScreen(b)
-            // Only windows that float: narrower than the screen and not tiny.
             if (b.width() >= scr.width() * 0.97f || b.height() < dp(120f)) continue
             val pkg = w.root?.packageName?.toString() ?: continue
             if (pkg == packageName) continue
             seen.add(w.id)
             val bar = bars[w.id] ?: makeBar().also { bars[w.id] = it }
             bar.pkg = pkg
-            if (!bar.dragging) {
+            if (!bar.busy) {
                 bar.bounds.set(b)
                 bar.title.text = label(pkg)
                 place(bar)
@@ -108,18 +114,27 @@ class WindowBarService : AccessibilityService() {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     } catch (_: Exception) { pkg }
 
-    private fun barHeight() = dp(36f)
-
     private fun place(bar: Bar) {
         val p = bar.params
         p.width = bar.bounds.width()
-        p.height = barHeight()
+        p.height = barH()
         p.x = bar.bounds.left
-        // Sit just above the window; if there is no room, overlap its top edge.
-        p.y = if (bar.bounds.top - barHeight() >= 0) bar.bounds.top - barHeight() else bar.bounds.top
+        // Sit above Samsung's frame so its handle stays uncovered.
+        p.y = maxOf(0, bar.bounds.top - frameH() - barH())
+        update(bar)
+    }
+
+    private fun update(bar: Bar) {
         try {
-            if (bar.view.parent == null) wm.addView(bar.view, p) else wm.updateViewLayout(bar.view, p)
+            if (bar.view.parent == null) wm.addView(bar.view, bar.params) else wm.updateViewLayout(bar.view, bar.params)
         } catch (_: Exception) {}
+    }
+
+    /** While injecting touches, let them pass through the bar to Samsung's frame underneath. */
+    private fun passThrough(bar: Bar, on: Boolean) {
+        val f = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        bar.params.flags = if (on) bar.params.flags or f else bar.params.flags and f.inv()
+        update(bar)
     }
 
     private fun remove(bar: Bar) {
@@ -150,7 +165,7 @@ class WindowBarService : AccessibilityService() {
         row.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
 
         val params = WindowManager.LayoutParams(
-            dp(200f), barHeight(),
+            dp(200f), barH(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -179,34 +194,41 @@ class WindowBarService : AccessibilityService() {
         button("\u2610", "Maximize", false) { act(bar, "max") }
         button("\u2715", "Close", true) { act(bar, "close") }
 
-        // Drag the title to move the window; double-tap it to maximize.
+        // Drag the title to move the window live; double-tap it to maximize.
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
         var lastTap = 0L
+        var dragging = false
         title.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY
-                    startX = params.x; startY = params.y
-                    bar.dragging = true
+                    startX = bar.params.x; startY = bar.params.y
+                    dragging = false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = startX + (e.rawX - downX).toInt()
-                    params.y = startY + (e.rawY - downY).toInt()
-                    try { wm.updateViewLayout(row, params) } catch (_: Exception) {}
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    if (abs(dx) < dp(8f) && abs(dy) < dp(8f)) {
-                        bar.dragging = false
+                    if (!dragging && (abs(dx) > dp(8f) || abs(dy) > dp(8f))) {
+                        dragging = true
+                        startDrag(bar)
+                    }
+                    if (dragging) {
+                        bar.params.x = startX + dx.toInt()
+                        bar.params.y = startY + dy.toInt()
+                        update(bar)
+                        dragTo(dx, dy)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        endDrag()
+                    } else {
                         val now = System.currentTimeMillis()
                         if (now - lastTap < 350) act(bar, "max")
                         lastTap = now
-                    } else {
-                        moveWindow(bar, dx, dy)
                     }
                 }
             }
@@ -215,7 +237,78 @@ class WindowBarService : AccessibilityService() {
         return bar
     }
 
-    // ---------- acting on Samsung's pop-up frame ----------
+    // ---------- live drag: one continued injected stroke on Samsung's handle ----------
+
+    private var dragBar: Bar? = null
+    private var stroke: GestureDescription.StrokeDescription? = null
+    private var strokeBusy = false
+    private var strokeAt = PointF()
+    private var origin = PointF()
+    private var want: PointF? = null
+    private var ending = false
+
+    private fun startDrag(bar: Bar) {
+        dragBar = bar
+        bar.busy = true
+        passThrough(bar, true)
+        origin = handle(bar)
+        strokeAt = PointF(origin.x, origin.y)
+        want = null
+        ending = false
+        val hold = Path().apply { moveTo(origin.x, origin.y); lineTo(origin.x + 1, origin.y) }
+        val s = GestureDescription.StrokeDescription(hold, 0, 250, true)
+        strokeAt = PointF(origin.x + 1, origin.y)
+        sendStroke(s)
+    }
+
+    private fun dragTo(dx: Float, dy: Float) {
+        if (dragBar == null) return
+        want = PointF(origin.x + dx, origin.y + dy)
+        pump()
+    }
+
+    private fun endDrag() {
+        if (dragBar == null) return
+        ending = true
+        pump()
+    }
+
+    private fun sendStroke(s: GestureDescription.StrokeDescription) {
+        stroke = s
+        strokeBusy = true
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(s).build(), object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription) { strokeBusy = false; pump() }
+            override fun onCancelled(gestureDescription: GestureDescription) { strokeBusy = false; finishDrag() }
+        }, null)
+        if (!ok) { strokeBusy = false; finishDrag() }
+    }
+
+    private fun pump() {
+        val prev = stroke ?: return
+        if (strokeBusy || dragBar == null) return
+        if (!prev.willContinue()) { finishDrag(); return }
+        val target = want ?: if (ending) PointF(strokeAt.x, strokeAt.y) else return
+        want = null
+        val to = if (target.x == strokeAt.x && target.y == strokeAt.y) PointF(target.x + 1, target.y) else target
+        val path = Path().apply { moveTo(strokeAt.x, strokeAt.y); lineTo(to.x, to.y) }
+        val last = ending && want == null
+        val next = prev.continueStroke(path, 0, 24, !last)
+        strokeAt = to
+        sendStroke(next)
+    }
+
+    private fun finishDrag() {
+        val bar = dragBar ?: return
+        dragBar = null
+        stroke = null
+        main.postDelayed({
+            passThrough(bar, false)
+            bar.busy = false
+            refresh()
+        }, 200)
+    }
+
+    // ---------- pressing Samsung's pop-up controls ----------
 
     private val words = mapOf(
         "min" to listOf("minimi", "minimise", "minimize", "minimal"),
@@ -224,18 +317,45 @@ class WindowBarService : AccessibilityService() {
     )
 
     private fun act(bar: Bar, kind: String) {
-        if (clickControl(bar, kind)) return
-        // Samsung hides the buttons behind the handle at the top of the window: tap it, then look again.
-        tap(bar.bounds.centerX().toFloat(), (bar.bounds.top + dp(10f)).toFloat())
+        if (bar.busy) return
+        bar.busy = true
+        passThrough(bar, true)
+        val report = StringBuilder()
+        report.append("Window ").append(bar.pkg).append(" bounds ").append(bar.bounds.toShortString())
+            .append(" button ").append(kind).append('\n')
+        if (clickControl(bar, kind, report)) { done(bar, report, true); return }
+        // Samsung hides its buttons behind the handle on the frame: tap it, then look again.
+        val h = handle(bar)
+        report.append("tapped handle at ").append(h.x.toInt()).append(',').append(h.y.toInt()).append('\n')
+        tap(h.x, h.y)
         main.postDelayed({
-            if (!clickControl(bar, kind)) {
+            val ok = clickControl(bar, kind, report)
+            if (!ok) {
+                dumpNear(bar, report)
                 val name = when (kind) { "min" -> "minimize"; "max" -> "maximize"; else -> "close" }
-                Toast.makeText(this, "Couldn't find Samsung's $name button for this window", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Couldn't find Samsung's $name button. Launcher settings has a report to send me.", Toast.LENGTH_LONG).show()
             }
-        }, 500)
+            done(bar, report, ok)
+        }, 650)
     }
 
-    private fun clickControl(bar: Bar, kind: String): Boolean {
+    private fun done(bar: Bar, report: StringBuilder, ok: Boolean) {
+        report.append(if (ok) "result: pressed\n" else "result: not found\n")
+        saveReport(report.toString())
+        main.postDelayed({
+            passThrough(bar, false)
+            bar.busy = false
+            refresh()
+        }, 300)
+    }
+
+    private fun saveReport(text: String) {
+        try {
+            getSharedPreferences("bars", MODE_PRIVATE).edit().putString("report", text.take(6000)).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun clickControl(bar: Bar, kind: String, report: StringBuilder): Boolean {
         val keys = words[kind] ?: return false
         val found = ArrayList<AccessibilityNodeInfo>()
         val list = try { windows } catch (_: Exception) { emptyList<AccessibilityWindowInfo>() }
@@ -247,10 +367,11 @@ class WindowBarService : AccessibilityService() {
         val near = found.filter {
             val b = Rect()
             it.getBoundsInScreen(b)
-            b.centerY() in (top - dp(90f))..(top + dp(90f)) &&
-                b.centerX() in (bar.bounds.left - dp(24f))..(bar.bounds.right + dp(24f))
+            b.centerY() in (top - dp(140f))..(top + dp(60f)) &&
+                b.centerX() in (bar.bounds.left - dp(40f))..(bar.bounds.right + dp(40f))
         }
-        // Prefer controls that look like the window frame's own, not the app's.
+        report.append("matches for ").append(kind).append(": ").append(found.size)
+            .append(", near the top: ").append(near.size).append('\n')
         val frameWords = listOf("caption", "decor", "multiwindow", "freeform", "popup", "pop_up", "header")
         val pick = near.sortedBy { n ->
             val id = (n.viewIdResourceName ?: "").lowercase()
@@ -261,6 +382,7 @@ class WindowBarService : AccessibilityService() {
                 else -> 2
             }
         }.firstOrNull() ?: return false
+        report.append("pressing: ").append(describe(pick)).append('\n')
         var node: AccessibilityNodeInfo? = pick
         while (node != null && !node.isClickable) node = node.parent
         return (node ?: pick).performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -274,34 +396,46 @@ class WindowBarService : AccessibilityService() {
         for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, keys, out, depth + 1) }
     }
 
+    /** Lists what is near the window's top edge, so a failed press can be fixed from the report. */
+    private fun dumpNear(bar: Bar, report: StringBuilder) {
+        val list = try { windows } catch (_: Exception) { emptyList<AccessibilityWindowInfo>() }
+        report.append("windows:\n")
+        for (w in list) {
+            val b = Rect()
+            w.getBoundsInScreen(b)
+            report.append(" type ").append(w.type).append(" layer ").append(w.layer).append(' ')
+                .append(b.toShortString()).append(' ').append(w.root?.packageName ?: "").append('\n')
+        }
+        report.append("nodes near the top:\n")
+        var count = 0
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 30 || count > 60) return
+            val b = Rect()
+            n.getBoundsInScreen(b)
+            val near = b.centerY() in (bar.bounds.top - dp(140f))..(bar.bounds.top + dp(60f)) &&
+                b.centerX() in (bar.bounds.left - dp(40f))..(bar.bounds.right + dp(40f))
+            if (near && (n.isClickable || n.contentDescription != null || n.text != null || n.viewIdResourceName != null)) {
+                report.append(' ').append(describe(n)).append('\n')
+                count++
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        for (w in list) w.root?.let { walk(it, 0) }
+    }
+
+    private fun describe(n: AccessibilityNodeInfo): String {
+        val b = Rect()
+        n.getBoundsInScreen(b)
+        return listOf(
+            n.packageName ?: "", n.className ?: "", n.viewIdResourceName ?: "",
+            "desc=" + (n.contentDescription ?: ""), "text=" + (n.text ?: "").toString().take(30),
+            if (n.isClickable) "clickable" else "", b.toShortString(),
+        ).joinToString(" | ")
+    }
+
     private fun tap(x: Float, y: Float) {
         val p = Path().apply { moveTo(x, y); lineTo(x + 1, y) }
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build()
         dispatchGesture(g, null, null)
-    }
-
-    /** Drags Samsung's handle by the same amount the user dragged our bar: hold it first, then move. */
-    private fun moveWindow(bar: Bar, dx: Float, dy: Float) {
-        val x = bar.bounds.centerX().toFloat()
-        val y = (bar.bounds.top + dp(10f)).toFloat()
-        val hold = Path().apply { moveTo(x, y); lineTo(x + 1, y) }
-        val first = GestureDescription.StrokeDescription(hold, 0, 350, true)
-        val move = Path().apply { moveTo(x + 1, y); lineTo(x + dx, y + dy) }
-        val done = Runnable {
-            main.postDelayed({
-                bar.dragging = false
-                refresh()
-            }, 250)
-        }
-        val finish = object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription) { done.run() }
-            override fun onCancelled(gestureDescription: GestureDescription) { done.run() }
-        }
-        dispatchGesture(GestureDescription.Builder().addStroke(first).build(), object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription) {
-                dispatchGesture(GestureDescription.Builder().addStroke(first.continueStroke(move, 0, 400, false)).build(), finish, null)
-            }
-            override fun onCancelled(gestureDescription: GestureDescription) { done.run() }
-        }, null)
     }
 }

@@ -77,6 +77,17 @@ open class BaseBridge(protected val act: Activity, private val who: String) {
         act.packageManager.getServiceInfo(android.content.ComponentName(act, WindowBarService::class.java), 0)
         true
     } catch (_: Exception) { false }
+    @JavascriptInterface fun barsReport(): String =
+        act.getSharedPreferences("bars", Context.MODE_PRIVATE).getString("report", "") ?: ""
+    @JavascriptInterface fun copyText(text: String) {
+        main.post {
+            try {
+                val cm = act.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Desk Launcher report", text))
+                Toast.makeText(act, "Copied", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {}
+        }
+    }
     @JavascriptInterface fun accessibilitySettings() = start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     @JavascriptInterface fun ownAppInfo() = appInfo(act.packageName)
 

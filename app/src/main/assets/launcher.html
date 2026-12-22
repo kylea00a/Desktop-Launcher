@@ -296,6 +296,8 @@ body.setmode,body.setmode #screen{background:var(--wsolid)}
 #desk.nolab{--cell:calc(var(--tile) + 18px + var(--gy,0px));--cw:calc(var(--tile) + 22px + var(--gx,0px))}
 .rng span{min-width:96px}
 @media(max-width:560px){.tk,body.w11 .tk{width:36px}body.w11 #startBtn{width:40px}body.w11 #srch{margin:0 2px}#tray>button{padding:0 4px}}
+
+.rep{font:11px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;background:var(--hov);border-radius:8px;padding:8px;margin:4px 0 8px;user-select:text}
 </style>
 </head>
 <body>
@@ -710,6 +712,7 @@ function renderSettings(host){
  ${A&&A.barsEnabled?`<div class="permrow"><span>Title bars: ${A.barsEnabled()?'<span class="ok">on</span>':'off'}</span></div>
  ${A.barsEnabled()?'':`<button class="tg" data-bars="info"><span>1. Allow restricted settings<small>In App info, tap the three dots at the top right, then Allow restricted settings</small></span>${ic('fwd')}</button>
  <button class="tg" data-bars="a11y"><span>2. Switch on the title bars<small>Accessibility, Installed apps, Desk Launcher window bars, then switch it on</small></span>${ic('fwd')}</button>`}`:''}
+ ${A&&A.barsReport&&A.barsReport()?`<div class="lbl">Last title bar attempt</div><pre class="rep">${esc(A.barsReport())}</pre><button class="tg" data-bars="copy"><span>Copy this report<small>Paste it in our chat so I can fix the buttons</small></span>${ic('doc')}</button>`:''}
 `:''}
  <h4>Screen</h4>
  ${tg('hideStatus','Hide the notification bar','Swipe down from the top edge to see it for a moment')}
@@ -728,7 +731,7 @@ function renderSettings(host){
   b.querySelectorAll('[data-w]').forEach(x=>x.onclick=()=>{S.wall=+x.dataset.w;save();applyLook();draw()});
   b.querySelectorAll('[data-c]').forEach(x=>x.onclick=()=>{S.acc=+x.dataset.c;save();applyLook();draw()});
   b.querySelectorAll('[data-rg]').forEach(r=>{r.oninput=()=>{S[r.dataset.rg]=+r.value;r.nextElementSibling.textContent=r.value;applyLook();save()}});
-  b.querySelectorAll('[data-bars]').forEach(x=>x.onclick=()=>x.dataset.bars==='info'?A.ownAppInfo():A.accessibilitySettings());
+  b.querySelectorAll('[data-bars]').forEach(x=>x.onclick=()=>x.dataset.bars==='info'?A.ownAppInfo():x.dataset.bars==='copy'?A.copyText(A.barsReport()):A.accessibilitySettings());
   b.querySelectorAll('[data-perm]').forEach(x=>x.onclick=()=>x.dataset.perm==='over'?A.overlaySettings():A.usageSettings());
   b.querySelector('[data-dev]')&&(b.querySelector('[data-dev]').onclick=()=>A.devOptions());
   b.querySelector('[data-home]').onclick=()=>A?A.homeSettings():toast('Opens the home app choice');
