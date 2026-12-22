@@ -27,6 +27,12 @@ android {
         }
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") { dimension = "edition" }
+        create("bars") { dimension = "edition" }
+    }
+
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("debug") }
     }

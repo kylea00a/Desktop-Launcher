@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "bars" edition adds the experimental Windows-style title bars. It asks for Accessibility,
+     which Google Play Protect blocks for apps installed from a browser or file manager in some
+     countries, so this edition is meant to be installed from a computer with adb. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service
+            android:name=".WindowBarService"
+            android:exported="true"
+            android:label="@string/bars_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/window_bars" />
+        </service>
+    </application>
+</manifest>

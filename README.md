@@ -28,6 +28,16 @@ so they stay above app windows. With **Usage access** allowed, apps you have ope
 taskbar next to your pinned apps. App windows themselves use Samsung's pop-up frame; Android
 doesn't let a launcher draw its own title bar on other apps.
 
+## Two editions
+
+Each release has two install files:
+
+- `DeskLauncher-0.2.N.apk`: the normal launcher. Install it on the phone.
+- `DeskLauncher-0.2.N-titlebars-adb.apk`: adds experimental Windows-style title bars on pop-up
+  windows. It uses Accessibility, which Google Play Protect blocks for apps installed from a
+  browser or file manager in some countries, so install it from a computer:
+  `adb install -r DeskLauncher-0.2.N-titlebars-adb.apk`.
+
 ## Options
 
 Long-press the desktop and pick **Launcher settings** (it opens as its own screen): style (Windows or Luxury glass),

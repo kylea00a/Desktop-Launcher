@@ -73,6 +73,10 @@ open class BaseBridge(protected val act: Activity, private val who: String) {
         val s = Settings.Secure.getString(act.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
         return s.contains(act.packageName + "/")
     }
+    @JavascriptInterface fun barsAvailable(): Boolean = try {
+        act.packageManager.getServiceInfo(android.content.ComponentName(act, WindowBarService::class.java), 0)
+        true
+    } catch (_: Exception) { false }
     @JavascriptInterface fun accessibilitySettings() = start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     @JavascriptInterface fun ownAppInfo() = appInfo(act.packageName)
 

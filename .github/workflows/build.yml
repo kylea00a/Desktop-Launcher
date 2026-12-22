@@ -26,8 +26,10 @@ jobs:
       - name: Build the APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "DeskLauncher-0.2.${{ github.run_number }}.apk"
+      - name: Name the APKs
+        run: |
+          cp app/build/outputs/apk/standard/debug/app-standard-debug.apk "DeskLauncher-0.2.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/bars/debug/app-bars-debug.apk "DeskLauncher-0.2.${{ github.run_number }}-titlebars-adb.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -40,5 +42,5 @@ jobs:
         run: |
           gh release create "v0.2.${{ github.run_number }}" DeskLauncher-*.apk \
             --title "Desk Launcher 0.2.${{ github.run_number }}" \
-            --notes "Install file for Android. Download the .apk on your phone and open it." \
+            --notes "Install DeskLauncher-0.2.${{ github.run_number }}.apk on your phone. The -titlebars-adb file adds the experimental window title bars and has to be installed from a computer with adb, because Play Protect blocks it when installed from the phone." \
             --latest
