@@ -16,6 +16,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -440,6 +441,11 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun running(): String = runningJson()
+
+        /** Opens the phone's calendar app on a day (milliseconds since 1970, as text). */
+        @JavascriptInterface
+        fun openCalendar(ms: String) =
+            start(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/" + ms.toLongOrNull())))
 
         @JavascriptInterface
         fun openLauncherSettings() = start(Intent(this@MainActivity, SettingsActivity::class.java))

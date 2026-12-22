@@ -279,6 +279,17 @@ body.setmode,body.setmode #screen{background:var(--wsolid)}
 .permrow{display:flex!important;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;font-size:14px}
 .permrow b{width:auto!important;color:var(--wink)!important}
 .ok{color:var(--acc);font-weight:600}
+
+/* calendar: tappable days, swipe months */
+#calG{touch-action:pan-y}
+.calg .cd{height:38px;border-radius:50%;display:grid;place-items:center;font-size:13px;color:inherit}
+.calg .cd:active,.calg .cd.sel{background:var(--hov);outline:1px solid var(--acc)}
+.calg .cd.td{background:var(--acc);color:var(--onacc);font-weight:600}
+.calg .cd.ot{opacity:.35}
+.calt{font-weight:600;font-size:15px;padding:8px 4px;border-radius:6px}
+.calh span{display:flex;align-items:center;gap:2px}
+#calToday{padding:6px 12px;margin-right:4px}
+#calToday[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -296,7 +307,7 @@ body.setmode,body.setmode #screen{background:var(--wsolid)}
 
   <div id="cal" class="panel" hidden>
     <div class="ntf"><b>Notifications</b><button id="ntfB" class="chip">Open</button></div>
-    <div class="calh"><b id="calT"></b><span><button id="cp" aria-label="Previous month"></button><button id="cn" aria-label="Next month"></button></span></div>
+    <div class="calh"><button id="calT" class="calt" aria-label="Open Calendar"></button><span><button id="calToday" class="chip" hidden>Today</button><button id="cp" aria-label="Previous month"></button><button id="cn" aria-label="Next month"></button></span></div>
     <div class="calg" id="calG"></div>
   </div>
 
@@ -389,7 +400,7 @@ const P={
 };
 P.bell='<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>';
 const ic=(n,s=2)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${s}" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
-const startMark=`<svg viewBox="0 0 24 24" width="28" height="28"><circle cx="12" cy="12" r="10" fill="var(--acc)"/><path d="M6.5 13.5a5.5 5.5 0 0 0 11 0" fill="none" stroke="var(--onacc)" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="8.5" r="1.9" fill="var(--onacc)"/></svg>`;
+const startMark=`<svg viewBox="0 0 24 24" width="28" height="28"><rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="var(--acc)"/><rect x="6.5" y="7" width="11" height="10" rx="1.6" fill="none" stroke="var(--onacc)" stroke-width="1.8"/><path d="M6.5 10.2h11" stroke="var(--onacc)" stroke-width="1.8"/></svg>`;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const WALLS=[
  'radial-gradient(40% 32% at 60% 54%,light-dark(rgba(175,225,255,.95),rgba(110,175,255,.7)),transparent 70%),radial-gradient(66% 50% at 64% 58%,light-dark(rgba(40,120,235,.85),rgba(25,80,200,.8)),transparent 72%),radial-gradient(30% 22% at 52% 48%,light-dark(rgba(255,255,255,.8),rgba(160,210,255,.45)),transparent 70%),radial-gradient(80% 60% at 22% 22%,light-dark(rgba(195,222,255,.85),rgba(30,52,115,.6)),transparent 70%),linear-gradient(160deg,light-dark(#e2eeff,#0a1530),light-dark(#78aef4,#0e2c6a) 55%,light-dark(#2459c4,#061230))',
@@ -631,7 +642,14 @@ $('#pwr').onclick=()=>{const r=$('#pwr').getBoundingClientRect();showMenu(r.left
 
 /* ---------- tray ---------- */
 let calOff=0;
-function drawCal(){const n=new Date(),m=new Date(n.getFullYear(),n.getMonth()+calOff,1);$('#calT').textContent=m.toLocaleDateString([],{month:'long',year:'numeric'});const st=new Date(m);st.setDate(1-m.getDay());const wd=['S','M','T','W','T','F','S'].map(d=>`<span class="wd">${d}</span>`).join('');let c='';for(let i=0;i<42;i++){const d=new Date(st);d.setDate(st.getDate()+i);c+=`<span class="${d.toDateString()===n.toDateString()?'td':''}${d.getMonth()!==m.getMonth()?' ot':''}">${d.getDate()}</span>`}$('#calG').innerHTML=wd+c}
+function drawCal(){const n=new Date(),m=new Date(n.getFullYear(),n.getMonth()+calOff,1);$('#calT').textContent=m.toLocaleDateString([],{month:'long',year:'numeric'});$('#calToday').hidden=calOff===0;const st=new Date(m);st.setDate(1-m.getDay());const wd=['S','M','T','W','T','F','S'].map(d=>`<span class="wd">${d}</span>`).join('');let c='';for(let i=0;i<42;i++){const d=new Date(st);d.setDate(st.getDate()+i);c+=`<button class="cd${d.toDateString()===n.toDateString()?' td':''}${d.getMonth()!==m.getMonth()?' ot':''}" data-t="${d.getTime()}" aria-label="${esc(d.toDateString())}">${d.getDate()}</button>`}$('#calG').innerHTML=wd+c;
+ $('#calG').querySelectorAll('.cd').forEach(b=>b.onclick=()=>{if(calSwiped)return;$('#calG').querySelectorAll('.cd.sel').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');openCal(+b.dataset.t)})}
+function openCal(t){const d=new Date(t);if(A&&A.openCalendar){cal.hidden=true;A.openCalendar(String(t))}else toast('Opens your Calendar app on '+d.toLocaleDateString([],{month:'long',day:'numeric'}))}
+let calSX=null,calSwiped=false;
+$('#calG').addEventListener('pointerdown',e=>{calSX={x:e.clientX,y:e.clientY};calSwiped=false});
+$('#calG').addEventListener('pointerup',e=>{if(!calSX)return;const dx=e.clientX-calSX.x,dy=e.clientY-calSX.y;calSX=null;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)){calSwiped=true;calOff+=dx<0?1:-1;drawCal();setTimeout(()=>calSwiped=false,50)}});
+$('#calToday').onclick=()=>{calOff=0;drawCal()};
+$('#calT').onclick=()=>openCal(Date.now());
 $('#cp').onclick=()=>{calOff--;drawCal()};$('#cn').onclick=()=>{calOff++;drawCal()};
 $('#clock').onclick=()=>{hideMenu();hideStart();calOff=0;drawCal();cal.hidden=!cal.hidden};
 $('#ntfB').onclick=()=>{cal.hidden=true;openShade()};
