@@ -290,6 +290,12 @@ body.setmode,body.setmode #screen{background:var(--wsolid)}
 .calh span{display:flex;align-items:center;gap:2px}
 #calToday{padding:6px 12px;margin-right:4px}
 #calToday[hidden]{display:none}
+
+/* icon spacing, smaller taskbar items on narrow screens */
+#desk{--cell:calc(var(--tile) + 46px + var(--gy,0px));--cw:calc(var(--tile) + 34px + var(--gx,0px))}
+#desk.nolab{--cell:calc(var(--tile) + 18px + var(--gy,0px));--cw:calc(var(--tile) + 22px + var(--gx,0px))}
+.rng span{min-width:96px}
+@media(max-width:560px){.tk,body.w11 .tk{width:36px}body.w11 #startBtn{width:40px}body.w11 #srch{margin:0 2px}#tray>button{padding:0 4px}}
 </style>
 </head>
 <body>
@@ -412,7 +418,7 @@ const WALLS=[
 ];
 const ACCS=['#0067c0','#c9a96e','#e2b4a6','#4fc7a2','#b49cf5','#e4e2dd','#c42b6a'];
 const LOOKS={w11:{wall:0,acc:0,dark:''},lux:{wall:1,acc:1,dark:'dark'}};
-const DEF={isz:54,labels:true,square:true,tbAlign:'center',tki:'normal',search:true,popup:true,topbar:true,running:true,wsize:'M',hideStatus:true,swipe:true,blur:true,anim:true};
+const DEF={isz:54,gapX:0,gapY:0,labels:true,square:true,tbAlign:'center',tki:'normal',search:true,popup:true,topbar:true,running:true,wsize:'M',hideStatus:true,swipe:true,blur:true,anim:true};
 let S={look:'w11',wall:0,dark:'',acc:0,...DEF,desk:null,pins:null,spins:null,hint:false};
 try{const v=JSON.parse(localStorage.getItem('desk.v1')||'null');if(v)S={...S,...v}}catch(_){}
 const load=()=>{try{const v=JSON.parse(localStorage.getItem('desk.v1')||'null');if(v)S={...S,...v}}catch(_){}};
@@ -501,7 +507,7 @@ function applyLook(){
  st.setProperty('--acc',ac);st.setProperty('--onacc',lum>.55?'#16130e':'#fff');
  $('#wall').style.background=S.wall<0?'transparent':WALLS[S.wall%WALLS.length];
  B.classList.toggle('dk',S.dark==='dark');B.classList.toggle('lt',S.dark==='light');
- st.setProperty('--isz',S.isz+'px');desk.classList.toggle('nolab',!S.labels);
+ st.setProperty('--isz',S.isz+'px');st.setProperty('--gx',(S.gapX||0)+'px');st.setProperty('--gy',(S.gapY||0)+'px');desk.classList.toggle('nolab',!S.labels);
  B.classList.toggle('sq',!!S.square);B.classList.toggle('tbleft',S.tbAlign==='left');B.classList.toggle('nosrch',!S.search);B.classList.toggle('noblur',!S.blur);B.classList.toggle('noanim',!S.anim);
  if(S.tki==='normal')st.removeProperty('--tki');else st.setProperty('--tki',S.tki==='small'?'22px':'36px');
  if(A&&MODE!=='settings')try{A.setStatusBar(!!S.hideStatus)}catch(_){}
@@ -517,8 +523,8 @@ function drawDesk(){
  desk.querySelectorAll('.ic').forEach(b=>{const a=BY[b.dataset.id];press(b,()=>launch(a),(x,y)=>{b.classList.add('sel');showMenu(x,y,appMenu(a))})});
 }
 const deskMenu=()=>[
- {l:'Larger icons',i:'grid',f:()=>{S.isz=Math.min(80,S.isz+8);applyLook();save()}},
- {l:'Smaller icons',i:'grid',f:()=>{S.isz=Math.max(32,S.isz-8);applyLook();save()}},
+ {l:'Larger icons',i:'grid',f:()=>{S.isz=Math.min(96,S.isz+8);applyLook();save()}},
+ {l:'Smaller icons',i:'grid',f:()=>{S.isz=Math.max(20,S.isz-8);applyLook();save()}},
  {l:S.labels?'Hide icon names':'Show icon names',i:'edit',f:()=>{S.labels=!S.labels;applyLook();save()}},
  {l:'Sort by name',i:'sort',f:()=>{S.desk.sort((p,q)=>(BY[p]?.label||'').localeCompare(BY[q]?.label||''));save();drawDesk()}},
  {l:'Add apps',i:'newf',f:()=>{openStart();toast('Long-press an app and pick Add to desktop')}},'-',
@@ -680,7 +686,9 @@ function renderSettings(host){
  <h4>Accent color</h4><div class="sw acc">${ACCS.map((c,i)=>`<button data-c="${i}" class="${S.acc===i?'on':''}" style="background:${c}" aria-label="Accent ${i+1}"></button>`).join('')}</div>
  <h4>Theme</h4>${seg('dark',[['','Follow phone'],['light','Light'],['dark','Dark']])}
  <h4>Desktop icons</h4>
- <div class="rng"><span>Size</span><input id="iszR" type="range" min="32" max="80" step="2" value="${S.isz}" aria-label="Icon size"><b id="iszV">${S.isz}</b></div>
+ <div class="rng"><span>Size</span><input data-rg="isz" type="range" min="20" max="96" step="2" value="${S.isz}" aria-label="Icon size"><b>${S.isz}</b></div>
+ <div class="rng"><span>Side spacing</span><input data-rg="gapX" type="range" min="-24" max="80" step="2" value="${S.gapX||0}" aria-label="Space between icons side to side"><b>${S.gapX||0}</b></div>
+ <div class="rng"><span>Row spacing</span><input data-rg="gapY" type="range" min="-24" max="80" step="2" value="${S.gapY||0}" aria-label="Space between rows of icons"><b>${S.gapY||0}</b></div>
  ${tg('labels','Show icon names')}
  <div class="lbl">Icon shape</div>${seg('square',[['true','Square'],['false','Rounded']])}
  <h4>Taskbar</h4>
@@ -719,7 +727,7 @@ function renderSettings(host){
   b.querySelectorAll('[data-tg]').forEach(x=>x.onclick=()=>{const k=x.dataset.tg;S[k]=!S[k];save();applyLook();draw()});
   b.querySelectorAll('[data-w]').forEach(x=>x.onclick=()=>{S.wall=+x.dataset.w;save();applyLook();draw()});
   b.querySelectorAll('[data-c]').forEach(x=>x.onclick=()=>{S.acc=+x.dataset.c;save();applyLook();draw()});
-  const r=b.querySelector('#iszR');r.oninput=()=>{S.isz=+r.value;b.querySelector('#iszV').textContent=r.value;applyLook()};r.onchange=save;
+  b.querySelectorAll('[data-rg]').forEach(r=>{r.oninput=()=>{S[r.dataset.rg]=+r.value;r.nextElementSibling.textContent=r.value;applyLook();save()}});
   b.querySelectorAll('[data-bars]').forEach(x=>x.onclick=()=>x.dataset.bars==='info'?A.ownAppInfo():A.accessibilitySettings());
   b.querySelectorAll('[data-perm]').forEach(x=>x.onclick=()=>x.dataset.perm==='over'?A.overlaySettings():A.usageSettings());
   b.querySelector('[data-dev]')&&(b.querySelector('[data-dev]').onclick=()=>A.devOptions());

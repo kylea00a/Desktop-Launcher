@@ -58,6 +58,10 @@ class MainActivity : Activity() {
     private var statusHidden = true
     private var lastInsets: WindowInsets? = null
     private var navPx = 0
+    /** Gesture navigation leaves only a thin strip at the bottom, so the taskbar can sit on it. */
+    private val gestureNav get() = navPx < 32 * resources.displayMetrics.density
+    /** How high the taskbar sits above the bottom edge: 0 with gestures, above the buttons otherwise. */
+    private val barY get() = if (gestureNav) 0 else navPx
 
     // Taskbar overlay
     private var bar: WebView? = null
@@ -210,12 +214,14 @@ class MainActivity : Activity() {
         val bottom: Int
         if (Build.VERSION.SDK_INT >= 30) {
             top = if (statusHidden) 0 else ins.getInsets(WindowInsets.Type.statusBars()).top
-            bottom = ins.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.ime()).bottom
             navPx = ins.getInsets(WindowInsets.Type.navigationBars()).bottom
+            val ime = ins.getInsets(WindowInsets.Type.ime()).bottom
+            // The desktop runs to the very bottom edge; only the keyboard or 3-button navigation pushes it up.
+            bottom = if (ime > 0) ime else barY
         } else {
             top = if (statusHidden) 0 else ins.systemWindowInsetTop
-            bottom = ins.systemWindowInsetBottom
-            navPx = bottom
+            navPx = ins.systemWindowInsetBottom
+            bottom = barY
         }
         js(web, "window.setInsets&&setInsets(${top / d},${bottom / d})")
         layoutBar()
@@ -255,7 +261,7 @@ class MainActivity : Activity() {
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT)
             p.gravity = Gravity.BOTTOM or Gravity.START
-            p.y = navPx
+            p.y = barY
             p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= 28) {
                 p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -292,11 +298,11 @@ class MainActivity : Activity() {
             p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
         } else {
             p.height = (barDp * d).toInt()
-            p.y = navPx
+            p.y = barY
             p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
         try { windowManager.updateViewLayout(v, p) } catch (_: Exception) {}
-        v.evaluateJavascript("window.setInsets&&setInsets(0,${if (barOpen) navPx / d else 0f})", null)
+        v.evaluateJavascript("window.setInsets&&setInsets(0,${if (barOpen) barY / d else 0f})", null)
     }
 
     // ---------- apps ----------
@@ -329,8 +335,8 @@ class MainActivity : Activity() {
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             if (square && drawable is AdaptiveIconDrawable) {
-                // Adaptive icon layers are 1.5x the visible area, so pad a quarter on each side.
-                val pad = size / 4
+                                // Draw slightly more than the standard visible area so Samsung's larger glyphs aren't clipped.
+                val pad = size / 6
                 drawable.background?.let { it.setBounds(-pad, -pad, size + pad, size + pad); it.draw(canvas) }
                 drawable.foreground?.let { it.setBounds(-pad, -pad, size + pad, size + pad); it.draw(canvas) }
             } else {
@@ -352,7 +358,7 @@ class MainActivity : Activity() {
         val full = if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds
                    else Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
         val w0 = full.width()
-        val h0 = full.height() - (barDp * d).toInt() - navPx
+        val h0 = full.height() - (barDp * d).toInt() - barY
         val land = w0 > h0
         val z = when (size) {
             "S" -> floatArrayOf(.55f, .36f, .28f, .7f)
