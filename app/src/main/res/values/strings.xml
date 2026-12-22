@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Desk Launcher</string>
+    <string name="bars_name">Desk Launcher window bars</string>
+    <string name="bars_desc">Adds a Windows-style title bar with minimize, maximize and close to pop-up app windows. It finds Samsung\'s own pop-up buttons and presses them for you, and reads only where windows are and which buttons they have.</string>
 </resources>

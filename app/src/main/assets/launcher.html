@@ -697,6 +697,11 @@ function renderSettings(host){
  <div class="lbl">Pop-up window size</div>${seg('wsize',[['S','Small'],['M','Medium'],['L','Large']])}
  <p class="note" style="margin:10px 0 0">App windows use Samsung's own frame. Tap the small bar at the top of a window for minimize, full screen and close, and drag that bar to move the window.</p>
  ${(()=>{const f=ffInfo();if(!f)return'';const ok=ffReady(f);return`<p class="note" style="margin:10px 0 6px">${ok?'Your phone reports that it supports app windows.':'Your phone hasn\'t turned on app windows for launchers yet.'} If apps still open full screen, turn on <b>Enable freeform windows</b> and <b>Force activities to be resizable</b> in Developer options, then restart the phone.</p><button class="tg" data-dev><span>Open Developer options<small>If you don't see it, tap Build number 7 times in Settings, About phone, Software information</small></span>${ic('fwd')}</button>`})()}
+ <h4>Windows-style title bars (experiment)</h4>
+ <p class="note" style="margin:0 0 6px">Adds a bar with minimize, maximize and close on top of each pop-up window. Drag the bar to move the window, and double-tap it to maximize. It presses Samsung's own pop-up buttons for you, so it may stop working after a Samsung update.</p>
+ ${A&&A.barsEnabled?`<div class="permrow"><span>Title bars: ${A.barsEnabled()?'<span class="ok">on</span>':'off'}</span></div>
+ ${A.barsEnabled()?'':`<button class="tg" data-bars="info"><span>1. Allow restricted settings<small>In App info, tap the three dots at the top right, then Allow restricted settings</small></span>${ic('fwd')}</button>
+ <button class="tg" data-bars="a11y"><span>2. Switch on the title bars<small>Accessibility, Installed apps, Desk Launcher window bars, then switch it on</small></span>${ic('fwd')}</button>`}`:''}
  <h4>Screen</h4>
  ${tg('hideStatus','Hide the notification bar','Swipe down from the top edge to see it for a moment')}
  ${tg('swipe','Swipe gestures on the desktop','Swipe up for Start, down for notifications')}
@@ -714,6 +719,7 @@ function renderSettings(host){
   b.querySelectorAll('[data-w]').forEach(x=>x.onclick=()=>{S.wall=+x.dataset.w;save();applyLook();draw()});
   b.querySelectorAll('[data-c]').forEach(x=>x.onclick=()=>{S.acc=+x.dataset.c;save();applyLook();draw()});
   const r=b.querySelector('#iszR');r.oninput=()=>{S.isz=+r.value;b.querySelector('#iszV').textContent=r.value;applyLook()};r.onchange=save;
+  b.querySelectorAll('[data-bars]').forEach(x=>x.onclick=()=>x.dataset.bars==='info'?A.ownAppInfo():A.accessibilitySettings());
   b.querySelectorAll('[data-perm]').forEach(x=>x.onclick=()=>x.dataset.perm==='over'?A.overlaySettings():A.usageSettings());
   b.querySelector('[data-dev]')&&(b.querySelector('[data-dev]').onclick=()=>A.devOptions());
   b.querySelector('[data-home]').onclick=()=>A?A.homeSettings():toast('Opens the home app choice');

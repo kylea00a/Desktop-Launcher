@@ -69,6 +69,12 @@ open class BaseBridge(protected val act: Activity, private val who: String) {
         start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
     @JavascriptInterface fun uninstall(pkg: String) = start(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
     @JavascriptInterface fun close() { main.post { act.finish() } }
+    @JavascriptInterface fun barsEnabled(): Boolean {
+        val s = Settings.Secure.getString(act.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        return s.contains(act.packageName + "/")
+    }
+    @JavascriptInterface fun accessibilitySettings() = start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    @JavascriptInterface fun ownAppInfo() = appInfo(act.packageName)
 
     @JavascriptInterface
     fun freeform(): String {

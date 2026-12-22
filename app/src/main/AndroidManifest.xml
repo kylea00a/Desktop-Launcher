@@ -44,5 +44,18 @@
             android:label="Launcher settings"
             android:taskAffinity="com.desklauncher.settings"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <service
+            android:name=".WindowBarService"
+            android:exported="true"
+            android:label="@string/bars_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/window_bars" />
+        </service>
     </application>
 </manifest>
