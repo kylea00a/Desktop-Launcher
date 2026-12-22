@@ -263,6 +263,22 @@ body.w11 .tile.app{border-radius:22%}
 .alist .row .tile{--t:34px}
 .letter{font-size:12px;color:var(--sub);padding:10px 10px 2px;font-weight:600}
 .empty b{display:block;color:var(--wink);margin-bottom:4px}
+
+/* 0.2: overlay taskbar, settings screen, setup */
+body.over #bar,body.over #start,body.over #cal{display:none!important}
+body.barmode #wall,body.barmode #desk,body.barmode #wid,body.barmode #hint,body.barmode #setup,body.barmode #snap{display:none!important}
+body.setmode #wall,body.setmode #desk,body.setmode #wid,body.setmode #bar,body.setmode #hint,body.setmode #setup{display:none!important}
+body.setmode,body.setmode #screen{background:var(--wsolid)}
+#setpage{position:absolute;inset:0;overflow:auto;background:var(--wsolid);color:var(--wink);z-index:5;user-select:text}
+#setpage[hidden]{display:none}
+.sethead{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--wsolid);border-bottom:1px solid var(--line);z-index:2}
+.sethead b{flex:1;font-size:20px;font-weight:600}
+#setbody .set{max-width:640px;margin:0 auto}
+#setup{position:absolute;inset:0;z-index:9990;background:rgba(6,10,18,.72);display:grid;place-items:center;padding:16px;overflow:auto}
+#setup[hidden]{display:none}
+.permrow{display:flex!important;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;font-size:14px}
+.permrow b{width:auto!important;color:var(--wink)!important}
+.ok{color:var(--acc);font-weight:600}
 </style>
 </head>
 <body>
@@ -300,6 +316,21 @@ body.w11 .tile.app{border-radius:22%}
 
   <div id="toast"></div>
 
+  <div id="setpage" hidden></div>
+
+  <div id="setup" hidden>
+    <div class="hcard">
+      <h1>Make it work like Windows</h1>
+      <p>Two Android permissions let the taskbar behave like the one on a PC. You can change them later in Launcher settings.</p>
+      <div class="hl">
+        <div class="permrow"><span><b>Appear on top</b><br>Keeps the taskbar, Start and the calendar above your app windows</span><span id="suO"></span></div>
+        <div class="permrow"><span><b>Usage access</b><br>Shows the apps you have open on the taskbar</span><span id="suU"></span></div>
+      </div>
+      <p class="note">On each screen, find Desk Launcher in the list and switch it on, then come back here.</p>
+      <div class="hbtn"><button class="sec" id="suLater">Not now</button></div>
+    </div>
+  </div>
+
   <div id="hint" hidden>
     <div class="hcard">
       <h1>Your phone as a desktop</h1>
@@ -320,6 +351,9 @@ body.w11 .tile.app{border-radius:22%}
 {
 const $=s=>document.querySelector(s);
 const A=window.Android||null;
+const MODE=(A&&A.mode?A.mode():new URLSearchParams(location.search).get('mode'))||'desk';
+document.body.classList.add(MODE+'mode');
+let OVER=false;
 const scr=$('#screen'),desk=$('#desk'),bar=$('#bar'),menu=$('#menu'),startP=$('#start'),cal=$('#cal');
 const P={
  phone:'<path d="M6 3h3l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z"/>',
@@ -367,14 +401,17 @@ const WALLS=[
 ];
 const ACCS=['#0067c0','#c9a96e','#e2b4a6','#4fc7a2','#b49cf5','#e4e2dd','#c42b6a'];
 const LOOKS={w11:{wall:0,acc:0,dark:''},lux:{wall:1,acc:1,dark:'dark'}};
-const DEF={isz:54,labels:true,square:true,tbAlign:'center',tki:'normal',search:true,popup:true,wsize:'M',hideStatus:true,swipe:true,blur:true,anim:true};
+const DEF={isz:54,labels:true,square:true,tbAlign:'center',tki:'normal',search:true,popup:true,topbar:true,running:true,wsize:'M',hideStatus:true,swipe:true,blur:true,anim:true};
 let S={look:'w11',wall:0,dark:'',acc:0,...DEF,desk:null,pins:null,spins:null,hint:false};
 try{const v=JSON.parse(localStorage.getItem('desk.v1')||'null');if(v)S={...S,...v}}catch(_){}
-const save=()=>{try{localStorage.setItem('desk.v1',JSON.stringify(S))}catch(_){}};
-if((S.v||0)<2){S.popup=true;S.v=2;save()}
+const load=()=>{try{const v=JSON.parse(localStorage.getItem('desk.v1')||'null');if(v)S={...S,...v}}catch(_){}};
+const save=(quiet)=>{try{localStorage.setItem('desk.v1',JSON.stringify(S))}catch(_){}if(A&&A.post&&!quiet)try{A.post('look')}catch(_){}};
+if((S.v||0)<3){S.popup=true;if(S.topbar==null)S.topbar=true;if(S.running==null)S.running=true;S.v=3;save(true)}
 function ffInfo(){if(!A||!A.freeform)return null;try{return JSON.parse(A.freeform())}catch(_){return null}}
 const ffReady=f=>!!f&&(f.feature||f.setting);
 let ffWarned=false;
+const canOver=()=>{try{return !!(A&&A.canOverlay())}catch(_){return false}};
+const canUsage=()=>{try{return !!(A&&A.usageGranted())}catch(_){return false}};
 
 /* ---------- apps ---------- */
 let APPS=[];const BY={};
@@ -403,17 +440,9 @@ window.reloadApps=()=>A?A.loadApps():window.onApps(MOCK);
 let cascadeN=0,sat=0;
 function launch(a,mode){
  hideAll();
- const pop=mode==null?S.popup:mode==='pop';
- if(!A)return toast((pop?'Would open in a pop-up window: ':'Would open: ')+a.label);
- let r=[0,0,0,0];
- if(pop){
-  const dpr=devicePixelRatio,vw=innerWidth,vh=innerHeight-TB()-sat,land=vw>vh;
-  const z={S:[.55,.36,.28,.7],M:[.7,.46,.36,.9],L:[.9,.62,.48,.95]}[S.wsize]||[.7,.46,.36,.9];
-  const w=land?vw*z[2]:vw*z[0],h=land?Math.min(vh-20,vh*z[3]):vh*z[1],n=cascadeN++%4;
-  const x=Math.min(vw-w-8,12+n*28),y=sat+Math.min(vh-h-8,(land?10:60)+n*36);
-  r=[x,y,x+w,y+h].map(v=>Math.round(v*dpr));
- }
- try{A.launch(a.pkg,a.cls,pop,r[0],r[1],r[2],r[3])}catch(e){toast('Could not open '+a.label)}
+ const front=mode==='front',pop=front?false:mode==null?S.popup:mode==='pop';
+ if(!A)return toast((pop?'Would open in a pop-up window: ':front?'Would bring to front: ':'Would open: ')+a.label);
+ try{A.launch(a.pkg,a.cls,pop,S.wsize||'M',pop?(cascadeN++%4):0)}catch(e){toast('Could not open '+a.label)}
  if(pop&&!ffWarned){const f=ffInfo();if(f&&!ffReady(f)){ffWarned=true;setTimeout(()=>toast('Pop-up windows need a phone setting. See Launcher settings, Opening apps'),400)}}
 }
 function toggleIn(k,id){S[k]=S[k].includes(id)?S[k].filter(x=>x!==id):[...S[k],id];save();drawDesk();drawBar();if(!startP.hidden)drawStart()}
@@ -429,7 +458,7 @@ function appMenu(a){
 }
 
 /* ---------- utilities ---------- */
-let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2600)}
+let tt;function toast(m){if(MODE==='bar'&&A){try{A.toast(m)}catch(_){}return}const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2600)}
 const TB=()=>parseFloat(getComputedStyle(document.body).getPropertyValue('--tb'))||48;
 function buzz(){try{A?A.vibrate():navigator.vibrate&&navigator.vibrate(12)}catch(_){}}
 function press(el,tap,long,skip){
@@ -464,7 +493,9 @@ function applyLook(){
  st.setProperty('--isz',S.isz+'px');desk.classList.toggle('nolab',!S.labels);
  B.classList.toggle('sq',!!S.square);B.classList.toggle('tbleft',S.tbAlign==='left');B.classList.toggle('nosrch',!S.search);B.classList.toggle('noblur',!S.blur);B.classList.toggle('noanim',!S.anim);
  if(S.tki==='normal')st.removeProperty('--tki');else st.setProperty('--tki',S.tki==='small'?'22px':'36px');
- if(A)try{A.setStatusBar(!!S.hideStatus)}catch(_){}
+ if(A&&MODE!=='settings')try{A.setStatusBar(!!S.hideStatus)}catch(_){}
+ if(A&&MODE==='desk')try{A.setOverlay(!!S.topbar)}catch(_){}
+ if(A&&MODE==='bar')try{A.barHeight(TB())}catch(_){}
  Object.values(W).forEach(clamp);
 }
 window.setInsets=(t,b)=>{sat=t;document.body.style.setProperty('--sat',t+'px');document.body.style.setProperty('--sab',b+'px');Object.values(W).forEach(clamp)};
@@ -479,15 +510,16 @@ const deskMenu=()=>[
  {l:'Smaller icons',i:'grid',f:()=>{S.isz=Math.max(32,S.isz-8);applyLook();save()}},
  {l:S.labels?'Hide icon names':'Show icon names',i:'edit',f:()=>{S.labels=!S.labels;applyLook();save()}},
  {l:'Sort by name',i:'sort',f:()=>{S.desk.sort((p,q)=>(BY[p]?.label||'').localeCompare(BY[q]?.label||''));save();drawDesk()}},
- {l:'Add apps',i:'newf',f:()=>{showStart();toast('Long-press an app and pick Add to desktop')}},'-',
+ {l:'Add apps',i:'newf',f:()=>{openStart();toast('Long-press an app and pick Add to desktop')}},'-',
  {l:'Next wallpaper',i:'pic',f:()=>{S.wall=S.wall<0?0:(S.wall+1)%WALLS.length;applyLook();save()}},
  {l:'Use phone wallpaper',i:'pic',f:()=>{S.wall=-1;applyLook();save()}},
- {l:'Launcher settings',i:'brush',f:openSettingsWin},
+ {l:'Launcher settings',i:'brush',f:openLauncherSettings},
  {l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')}];
 press(desk,()=>hideAll(),(x,y)=>showMenu(x,y,deskMenu()),'.ic');
 let sw=null;
 desk.addEventListener('pointerdown',e=>{sw={x:e.clientX,y:e.clientY,t:Date.now()}});
-desk.addEventListener('pointerup',e=>{if(!sw||!S.swipe){sw=null;return}const dy=e.clientY-sw.y,dx=e.clientX-sw.x;if(Date.now()-sw.t<700&&Math.abs(dy)>70&&Math.abs(dy)>Math.abs(dx)*1.5){hideMenu();if(dy<0)showStart();else openShade()}sw=null});
+desk.addEventListener('pointerup',e=>{if(!sw||!S.swipe){sw=null;return}const dy=e.clientY-sw.y,dx=e.clientX-sw.x;if(Date.now()-sw.t<700&&Math.abs(dy)>70&&Math.abs(dy)>Math.abs(dx)*1.5){hideMenu();if(dy<0)openStart();else openShade()}sw=null});
+function openStart(){if(OVER&&A){A.post('start')}else showStart()}
 function openShade(){A?A.notifications():toast('Opens your notifications')}
 
 /* ---------- internal windows (launcher settings) ---------- */
@@ -538,17 +570,39 @@ $('#startBtn').innerHTML=startMark;
 $('#srch').innerHTML=ic('search')+'<span>Search</span>';
 $('#chev').innerHTML=ic('chev');$('#help').innerHTML=ic('help');$('#bell').innerHTML=ic('bell');$('#batI').innerHTML=ic('bat');
 $('#qi').innerHTML=ic('search');$('#pwr').innerHTML=ic('gear');$('#cp').innerHTML=ic('chev');$('#cn').innerHTML=ic('down');
+let RUN=[],ORDER=[],FG='',runSig='';const HID={};
+const appOfPkg=p=>APPS.find(a=>a.pkg===p);
+function pollRun(){
+ if(!A||!S.running||!A.running)return;
+ let list;try{list=JSON.parse(A.running())}catch(_){return}
+ if(!list)return;
+ list=list.filter(r=>appOfPkg(r.pkg)&&!(HID[r.pkg]&&HID[r.pkg]>=r.t));
+ const pk=list.map(r=>r.pkg);ORDER=ORDER.filter(p=>pk.includes(p));pk.sort((p,q)=>list.find(r=>r.pkg===p).t-list.find(r=>r.pkg===q).t).forEach(p=>{if(!ORDER.includes(p))ORDER.push(p)});
+ RUN=list;FG=(list.filter(r=>r.fg).sort((p,q)=>q.t-p.t)[0]||{}).pkg||'';
+ const sig=ORDER.join(',')+'|'+FG;if(sig!==runSig){runSig=sig;drawBar()}
+}
+function runMenu(a,b){
+ const tb=S.pins.includes(a.id);
+ menuAbove(b,[{l:'Bring to front',i:'open',f:()=>launch(a,'front')},{l:'Open a new pop-up window',i:'rest',f:()=>launch(a,'pop')},
+  {l:tb?'Unpin from taskbar':'Pin to taskbar',i:'pin',f:()=>toggleIn('pins',a.id)},'-',
+  {l:'Remove from taskbar',i:'x',f:()=>{HID[a.pkg]=Date.now();runSig='';pollRun();drawBar()}},
+  {l:'App info',i:'info',f:()=>A?A.appInfo(a.pkg):toast('Opens App info')}]);
+}
 function drawBar(){
  const box=$('#apps');
  const act=Object.values(W).find(w=>w.el.classList.contains('act')&&!w.min);
- box.innerHTML=S.pins.map(id=>BY[id]).filter(Boolean).map(a=>`<button class="tk" data-id="${esc(a.id)}" aria-label="${esc(a.label)}">${tile(a)}</button>`).join('')+Object.values(W).map(w=>`<button class="tk on${act===w?' fg':''}" data-w="${w.a}" aria-label="Launcher settings">${gearTile()}</button>`).join('');
- box.querySelectorAll('[data-id]').forEach(b=>{const a=BY[b.dataset.id];press(b,()=>launch(a),()=>menuAbove(b,appMenu(a)))});
+ const runPk=S.running?ORDER:[];
+ const pinned=S.pins.map(id=>BY[id]).filter(Boolean);
+ const extra=runPk.filter(p=>!pinned.some(a=>a.pkg===p)).map(appOfPkg).filter(Boolean);
+ const cls=a=>(runPk.includes(a.pkg)?' on':'')+(FG===a.pkg?' fg':'');
+ box.innerHTML=[...pinned,...extra].map(a=>`<button class="tk${cls(a)}" data-id="${esc(a.id)}" aria-label="${esc(a.label)}">${tile(a)}</button>`).join('')+Object.values(W).map(w=>`<button class="tk on${act===w?' fg':''}" data-w="${w.a}" aria-label="Launcher settings">${gearTile()}</button>`).join('');
+ box.querySelectorAll('[data-id]').forEach(b=>{const a=BY[b.dataset.id];const r=()=>runPk.includes(a.pkg);press(b,()=>launch(a,r()?'front':undefined),()=>r()?runMenu(a,b):menuAbove(b,appMenu(a)))});
  box.querySelectorAll('[data-w]').forEach(b=>{const w=W[b.dataset.w];press(b,()=>{if(w.el.classList.contains('act')&&!w.min)minimize(w);else focusW(w)},()=>menuAbove(b,[{l:'Close window',i:'x',x:1,f:()=>closeW(w)}]))});
 }
 function battery(){if(!A)return $('#bt').textContent='87%';try{const b=JSON.parse(A.battery());$('#bt').textContent=b.pct>=0?b.pct+'%':'';$('#batI').style.color=b.chg?'var(--acc)':''}catch(_){}}
 function tick(){const d=new Date(),t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});$('#tm').textContent=t;$('#dt').textContent=d.toLocaleDateString([],{month:'numeric',day:'numeric',year:'numeric'});$('#wt').textContent=t;$('#wd').textContent=d.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'});$('#ws').textContent=$('#bt').textContent+' battery';}
 setInterval(()=>{tick()},15000);
-window.onResume=()=>{battery();tick()};
+window.onResume=()=>{battery();tick();if(MODE==='desk'){applyLook();showSetup()}if(MODE==='settings'&&window.redrawSettings)redrawSettings();runSig='';pollRun()};
 
 /* ---------- start menu ---------- */
 function rowOf(a){return`<button class="row" data-id="${esc(a.id)}">${tile(a)}<span>${esc(a.label)}</span></button>`}
@@ -566,11 +620,14 @@ function drawStart(){
 function showStart(){cal.hidden=true;$('#q').value='';drawStart();startP.hidden=false;$('#sbody').scrollTop=0;$('#startBtn').classList.add('on')}
 function hideStart(){startP.hidden=true;$('#startBtn').classList.remove('on');$('#q').blur()}
 function hideAll(){hideMenu();hideStart();cal.hidden=true}
-press($('#startBtn'),()=>startP.hidden?showStart():hideStart(),()=>menuAbove($('#startBtn'),[{l:'Launcher settings',i:'brush',f:openSettingsWin},{l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')},{l:'Notifications',i:'bell',f:openShade},{l:'Quick settings',i:'wifi',f:()=>A?A.quickSettings():toast('Opens quick settings')}]));
+let XP=false;
+function syncX(){if(MODE!=='bar'||!A)return;const open=!startP.hidden||!cal.hidden||!menu.hidden;if(open!==XP){XP=open;try{A.barExpand(open)}catch(_){}}}
+new MutationObserver(syncX).observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden']});
+press($('#startBtn'),()=>startP.hidden?showStart():hideStart(),()=>menuAbove($('#startBtn'),[{l:'Launcher settings',i:'brush',f:openLauncherSettings},{l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')},{l:'Notifications',i:'bell',f:openShade},{l:'Quick settings',i:'wifi',f:()=>A?A.quickSettings():toast('Opens quick settings')}]));
 press($('#srch'),()=>{showStart();$('#q').focus()});
 $('#q').addEventListener('input',drawStart);
 $('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){const b=$('#sbody [data-id]');if(b)launch(BY[b.dataset.id])}});
-$('#pwr').onclick=()=>{const r=$('#pwr').getBoundingClientRect();showMenu(r.left-180,r.top-3*46-16,[{l:'Launcher settings',i:'brush',f:openSettingsWin},{l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')},{l:'Choose home app',i:'home',f:()=>A?A.homeSettings():toast('Opens the home app choice')}])};
+$('#pwr').onclick=()=>{const r=$('#pwr').getBoundingClientRect();showMenu(r.left-180,r.top-3*46-16,[{l:'Launcher settings',i:'brush',f:openLauncherSettings},{l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')},{l:'Choose home app',i:'home',f:()=>A?A.homeSettings():toast('Opens the home app choice')}])};
 
 /* ---------- tray ---------- */
 let calOff=0;
@@ -580,7 +637,7 @@ $('#clock').onclick=()=>{hideMenu();hideStart();calOff=0;drawCal();cal.hidden=!c
 $('#ntfB').onclick=()=>{cal.hidden=true;openShade()};
 $('#bell').onclick=openShade;
 $('#stat').onclick=()=>A?A.quickSettings():toast('Opens quick settings');
-$('#chev').onclick=()=>menuAbove($('#chev'),[{l:'Launcher settings',i:'brush',f:openSettingsWin},{l:'Gesture tips',i:'help',f:()=>$('#hint').hidden=false},{l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')}]);
+$('#chev').onclick=()=>menuAbove($('#chev'),[{l:'Launcher settings',i:'brush',f:openLauncherSettings},{l:'Gesture tips',i:'help',f:()=>$('#hint').hidden=false},{l:'Phone settings',i:'gear',f:()=>A?A.openSettings():toast('Opens Android Settings')}]);
 $('#help').onclick=()=>{$('#hint').hidden=false};
 document.addEventListener('pointerdown',e=>{
  if(!menu.hidden&&!e.target.closest('#menu'))hideMenu();
@@ -589,9 +646,13 @@ document.addEventListener('pointerdown',e=>{
 },true);
 window.onBack=()=>{if(!menu.hidden)return hideMenu();if(!startP.hidden)return hideStart();if(!cal.hidden)return cal.hidden=true;if(!$('#hint').hidden)return $('#hint').hidden=true;const w=topW();if(w)closeW(w)};
 window.onHome=()=>{hideAll();$('#hint').hidden=true};
+window.onMsg=m=>{if(m==='look'){load();applyLook();drawAll();if(MODE==='settings'&&window.redrawSettings)redrawSettings()}else if(m==='start'&&MODE==='bar')showStart();else if(m==='hint'&&MODE==='desk')$('#hint').hidden=false};
+window.onOverlay=on=>{OVER=!!on;document.body.classList.toggle('over',OVER);if(OVER){hideStart();cal.hidden=true}drawBar()};
 
 /* ---------- launcher settings ---------- */
-function openSettingsWin(){openWin('settings','Launcher settings',w=>{
+function openLauncherSettings(){hideAll();if(A&&A.openLauncherSettings)A.openLauncherSettings();else openWin('settings','Launcher settings',w=>renderSettings(w.body))}
+function renderSettings(host){
+ const w={body:host};
  const seg=(k,opts)=>`<div class="seg">${opts.map(([v,l])=>`<button data-sg="${k}" data-v="${v}" class="${String(S[k])===v?'on':''}">${l}</button>`).join('')}</div>`;
  const tg=(k,t,sub)=>`<button class="tg${S[k]?' on':''}" data-tg="${k}"><span>${t}${sub?`<small>${sub}</small>`:''}</span><i></i></button>`;
  const draw=()=>{w.body.innerHTML=`<div class="pad set">
@@ -608,9 +669,15 @@ function openSettingsWin(){openWin('settings','Launcher settings',w=>{
  <div class="lbl">Alignment</div>${seg('tbAlign',[['center','Center'],['left','Left']])}
  <div class="lbl">Icon size</div>${seg('tki',[['small','Small'],['normal','Normal'],['large','Large']])}
  ${tg('search','Show search box','Windows style only')}
+ <h4>Windows-style taskbar</h4>
+ ${tg('topbar','Keep the taskbar on top of apps','Start, the calendar and notifications open above your app windows')}
+ ${A?`<div class="permrow"><span>Appear on top: ${canOver()?'<span class="ok">allowed</span>':'not allowed yet'}</span>${canOver()?'':'<button class="chip" data-perm="over">Allow</button>'}</div>`:''}
+ ${tg('running','Show open apps on the taskbar','Like Windows, apps you have open appear next to your pinned apps')}
+ ${A?`<div class="permrow"><span>Usage access: ${canUsage()?'<span class="ok">allowed</span>':'not allowed yet'}</span>${canUsage()?'':'<button class="chip" data-perm="usage">Allow</button>'}</div>`:''}
  <h4>Opening apps</h4>
  ${tg('popup','Open apps in pop-up windows','Tapping an app opens it in a movable window, where your phone allows it')}
  <div class="lbl">Pop-up window size</div>${seg('wsize',[['S','Small'],['M','Medium'],['L','Large']])}
+ <p class="note" style="margin:10px 0 0">App windows use Samsung's own frame. Tap the small bar at the top of a window for minimize, full screen and close, and drag that bar to move the window.</p>
  ${(()=>{const f=ffInfo();if(!f)return'';const ok=ffReady(f);return`<p class="note" style="margin:10px 0 6px">${ok?'Your phone reports that it supports app windows.':'Your phone hasn\'t turned on app windows for launchers yet.'} If apps still open full screen, turn on <b>Enable freeform windows</b> and <b>Force activities to be resizable</b> in Developer options, then restart the phone.</p><button class="tg" data-dev><span>Open Developer options<small>If you don't see it, tap Build number 7 times in Settings, About phone, Software information</small></span>${ic('fwd')}</button>`})()}
  <h4>Screen</h4>
  ${tg('hideStatus','Hide the notification bar','Swipe down from the top edge to see it for a moment')}
@@ -629,21 +696,42 @@ function openSettingsWin(){openWin('settings','Launcher settings',w=>{
   b.querySelectorAll('[data-w]').forEach(x=>x.onclick=()=>{S.wall=+x.dataset.w;save();applyLook();draw()});
   b.querySelectorAll('[data-c]').forEach(x=>x.onclick=()=>{S.acc=+x.dataset.c;save();applyLook();draw()});
   const r=b.querySelector('#iszR');r.oninput=()=>{S.isz=+r.value;b.querySelector('#iszV').textContent=r.value;applyLook()};r.onchange=save;
+  b.querySelectorAll('[data-perm]').forEach(x=>x.onclick=()=>x.dataset.perm==='over'?A.overlaySettings():A.usageSettings());
   b.querySelector('[data-dev]')&&(b.querySelector('[data-dev]').onclick=()=>A.devOptions());
   b.querySelector('[data-home]').onclick=()=>A?A.homeSettings():toast('Opens the home app choice');
-  b.querySelector('[data-hint]').onclick=()=>{$('#hint').hidden=false};
+  b.querySelector('[data-hint]').onclick=()=>{if(MODE==='settings'&&A){A.post('hint');A.close()}else $('#hint').hidden=false};
   b.querySelector('[data-rst]').onclick=()=>{Object.assign(S,DEF);save();applyLook();drawAll();draw();toast('Layout options reset')};
  };
- draw();
-})}
+ draw();window.redrawSettings=draw;
+}
 function drawAll(){drawDesk();drawBar();if(!startP.hidden)drawStart()}
 
 /* ---------- first run ---------- */
-$('#go').onclick=()=>{$('#hint').hidden=true;S.hint=true;save()};
+$('#go').onclick=()=>{$('#hint').hidden=true;S.hint=true;save();showSetup()};
 $('#mkHome').onclick=()=>{S.hint=true;save();$('#hint').hidden=true;A?A.homeSettings():toast('Opens the home app choice')};
 
-applyLook();battery();tick();window.reloadApps();
-if(!S.hint)$('#hint').hidden=false;
+function showSetup(){
+ const el=$('#setup');if(MODE!=='desk'||!A||!A.canOverlay){el.hidden=true;return}
+ const o=canOver(),u=canUsage();
+ if((o&&u)||S.setupDone||!S.hint){el.hidden=true;return}
+ $('#suO').innerHTML=o?'<span class="ok">Allowed</span>':'<button class="chip on" id="suOb">Allow</button>';
+ $('#suU').innerHTML=u?'<span class="ok">Allowed</span>':'<button class="chip on" id="suUb">Allow</button>';
+ $('#suOb')&&($('#suOb').onclick=()=>A.overlaySettings());$('#suUb')&&($('#suUb').onclick=()=>A.usageSettings());
+ el.hidden=false;
+}
+$('#suLater').onclick=()=>{S.setupDone=true;save();$('#setup').hidden=true};
+if(MODE==='settings'){
+ applyLook();
+ const sp=$('#setpage');sp.hidden=false;
+ sp.innerHTML=`<div class="sethead"><b>Launcher settings</b><button class="chip" id="setClose">Done</button></div><div id="setbody"></div>`;
+ $('#setClose').onclick=()=>A?A.close():history.back();
+ window.reloadApps=()=>{};
+ renderSettings($('#setbody'));
+}else{
+ applyLook();battery();tick();window.reloadApps();
+ if(MODE==='desk'){if(!S.hint)$('#hint').hidden=false;else showSetup()}
+ if(MODE==='bar'||MODE==='desk')setInterval(()=>{if(MODE==='bar'||!OVER)pollRun()},2500);
+}
 }
 
 </script>

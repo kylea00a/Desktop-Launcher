@@ -2,19 +2,20 @@ package com.desklauncher
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
-import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -23,7 +24,9 @@ import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.util.LruCache
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -39,12 +42,12 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import kotlin.math.min
 
 /**
- * The launcher is one full-screen WebView that draws the desktop, taskbar and Start menu
- * (assets/launcher.html). This activity gives that page what a web page can't do itself:
- * the list of installed apps, their icons, launching apps (full screen or in a pop-up window),
- * opening system screens, and hiding the status bar.
+ * The home screen. The desktop is a full-screen WebView (assets/launcher.html). When the user
+ * allows "Appear on top", the taskbar, Start menu and calendar move into a second WebView in an
+ * overlay window, so they stay above app windows the way a Windows taskbar does.
  */
 class MainActivity : Activity() {
 
@@ -53,8 +56,17 @@ class MainActivity : Activity() {
     private val io = Executors.newFixedThreadPool(3)
     private var statusHidden = true
     private var lastInsets: WindowInsets? = null
-    /** Whether the system took our request for a free-floating window on the last pop-up launch. */
-    private var windowModeSet: Boolean? = null
+    private var navPx = 0
+
+    // Taskbar overlay
+    private var bar: WebView? = null
+    private var barParams: WindowManager.LayoutParams? = null
+    private var barDp = 48f
+    private var barOpen = false
+
+    // What each app last did, from usage access: package -> (event type, time)
+    private val usage = HashMap<String, Pair<Int, Long>>()
+    private var usageSince = 0L
 
     private val icons = object : LruCache<String, ByteArray>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
@@ -63,7 +75,7 @@ class MainActivity : Activity() {
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             icons.evictAll()
-            js("window.reloadApps&&reloadApps()")
+            for (v in Hub.views.values) v.post { v.evaluateJavascript("window.reloadApps&&reloadApps()", null) }
         }
     }
 
@@ -79,18 +91,37 @@ class MainActivity : Activity() {
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
 
-        web = WebView(this)
-        web.setBackgroundColor(Color.TRANSPARENT)
-        web.isVerticalScrollBarEnabled = false
-        web.isHorizontalScrollBarEnabled = false
-        web.overScrollMode = View.OVER_SCROLL_NEVER
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.settings.textZoom = 100
-        web.settings.setSupportZoom(false)
-        web.addJavascriptInterface(Bridge(), "Android")
-        web.webViewClient = object : WebViewClient() {
-            // The launcher page never navigates anywhere else.
+        web = makeWeb("desk")
+        web.setOnApplyWindowInsetsListener { _, insets ->
+            lastInsets = insets
+            sendInsets()
+            insets
+        }
+        setContentView(web)
+        web.loadUrl("file:///android_asset/launcher.html?mode=desk")
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(packageReceiver, filter)
+    }
+
+    private fun makeWeb(who: String): WebView {
+        val v = WebView(this)
+        v.setBackgroundColor(Color.TRANSPARENT)
+        v.isVerticalScrollBarEnabled = false
+        v.isHorizontalScrollBarEnabled = false
+        v.overScrollMode = View.OVER_SCROLL_NEVER
+        v.settings.javaScriptEnabled = true
+        v.settings.domStorageEnabled = true
+        v.settings.textZoom = 100
+        v.settings.setSupportZoom(false)
+        v.addJavascriptInterface(MainBridge(who), "Android")
+        v.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -105,31 +136,17 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                sendInsets()
+                if (who == "desk") sendInsets() else layoutBar()
             }
         }
-        web.setOnApplyWindowInsetsListener { _, insets ->
-            lastInsets = insets
-            sendInsets()
-            insets
-        }
-        setContentView(web)
-        web.loadUrl("file:///android_asset/launcher.html")
-
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_CHANGED)
-            addDataScheme("package")
-        }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(packageReceiver, filter)
+        Hub.views[who] = v
+        return v
     }
 
     override fun onResume() {
         super.onResume()
         applyStatus()
-        js("window.onResume&&onResume()")
+        for (v in Hub.views.values) v.post { v.evaluateJavascript("window.onResume&&onResume()", null) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -139,34 +156,32 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (Intent.ACTION_MAIN == intent.action) js("window.onHome&&onHome()")
+        if (Intent.ACTION_MAIN == intent.action) {
+            js(web, "window.onHome&&onHome()")
+            bar?.let { js(it, "window.onHome&&onHome()") }
+        }
     }
 
     @Deprecated("Back is handled by the launcher page")
     override fun onBackPressed() {
         // A home screen never closes itself on Back: the page closes its menus instead.
-        js("window.onBack&&onBack()")
+        js(web, "window.onBack&&onBack()")
     }
 
     override fun onDestroy() {
         try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
+        removeBar()
+        Hub.views.remove("desk")
         web.destroy()
         io.shutdownNow()
         super.onDestroy()
     }
 
-    private fun js(code: String) {
-        main.post { if (::web.isInitialized) web.evaluateJavascript(code, null) }
+    private fun js(v: WebView, code: String) {
+        main.post { v.evaluateJavascript(code, null) }
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-
-    private fun start(intent: Intent) {
-        main.post {
-            try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            catch (_: Exception) { toast("Couldn't open that screen") }
-        }
-    }
 
     // ---------- system bars ----------
 
@@ -185,7 +200,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Tells the page how much room the status bar and the gesture bar or keyboard take, in CSS px. */
+    /** Tells the desktop page how much room the status bar and the gesture bar or keyboard take, in CSS px. */
     @Suppress("DEPRECATION")
     private fun sendInsets() {
         val ins = lastInsets ?: return
@@ -195,11 +210,14 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) {
             top = if (statusHidden) 0 else ins.getInsets(WindowInsets.Type.statusBars()).top
             bottom = ins.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.ime()).bottom
+            navPx = ins.getInsets(WindowInsets.Type.navigationBars()).bottom
         } else {
             top = if (statusHidden) 0 else ins.systemWindowInsetTop
             bottom = ins.systemWindowInsetBottom
+            navPx = bottom
         }
-        js("window.setInsets&&setInsets(${top / d},${bottom / d})")
+        js(web, "window.setInsets&&setInsets(${top / d},${bottom / d})")
+        layoutBar()
     }
 
     private fun statusBarPanel(method: String) {
@@ -209,6 +227,75 @@ class MainActivity : Activity() {
         } catch (_: Throwable) {
             toast("Swipe down from the top edge to see notifications")
         }
+    }
+
+    // ---------- taskbar overlay ----------
+
+    private fun setOverlay(on: Boolean) {
+        val active = if (on && Settings.canDrawOverlays(this)) { addBar(); bar != null } else { removeBar(); false }
+        js(web, "window.onOverlay&&onOverlay($active)")
+    }
+
+    private fun addBar() {
+        if (bar != null) return
+        try {
+            val v = makeWeb("bar")
+            v.setOnKeyListener { _, code, e ->
+                if (code == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP) {
+                    v.evaluateJavascript("window.onBack&&onBack()", null)
+                    true
+                } else false
+            }
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                (barDp * resources.displayMetrics.density).toInt(),
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT)
+            p.gravity = Gravity.BOTTOM or Gravity.START
+            p.y = navPx
+            p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            if (Build.VERSION.SDK_INT >= 28) {
+                p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            windowManager.addView(v, p)
+            bar = v
+            barParams = p
+            v.loadUrl("file:///android_asset/launcher.html?mode=bar")
+        } catch (_: Exception) {
+            Hub.views.remove("bar")
+            bar = null
+            toast("Couldn't put the taskbar on top of apps")
+        }
+    }
+
+    private fun removeBar() {
+        val v = bar ?: return
+        try { windowManager.removeView(v) } catch (_: Exception) {}
+        Hub.views.remove("bar")
+        v.destroy()
+        bar = null
+        barParams = null
+        barOpen = false
+    }
+
+    /** Collapsed: just the taskbar strip above the gesture bar. Open: the whole screen, for Start and menus. */
+    private fun layoutBar() {
+        val v = bar ?: return
+        val p = barParams ?: return
+        val d = resources.displayMetrics.density
+        if (barOpen) {
+            p.height = WindowManager.LayoutParams.MATCH_PARENT
+            p.y = 0
+            p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            p.height = (barDp * d).toInt()
+            p.y = navPx
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        try { windowManager.updateViewLayout(v, p) } catch (_: Exception) {}
+        v.evaluateJavascript("window.setInsets&&setInsets(0,${if (barOpen) navPx / d else 0f})", null)
     }
 
     // ---------- apps ----------
@@ -258,16 +345,36 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun launchApp(pkg: String, cls: String, popup: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    /** Where a pop-up window goes: a share of the screen above the taskbar, stepped so windows don't stack exactly. */
+    private fun popupBounds(size: String, slot: Int): Rect {
+        val d = resources.displayMetrics.density
+        val full = if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds
+                   else Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val w0 = full.width()
+        val h0 = full.height() - (barDp * d).toInt() - navPx
+        val land = w0 > h0
+        val z = when (size) {
+            "S" -> floatArrayOf(.55f, .36f, .28f, .7f)
+            "L" -> floatArrayOf(.9f, .62f, .48f, .95f)
+            else -> floatArrayOf(.7f, .46f, .36f, .9f)
+        }
+        val w = (if (land) w0 * z[2] else w0 * z[0]).toInt()
+        val h = (if (land) min(h0 - 20 * d, h0 * z[3]) else h0 * z[1]).toInt()
+        val x = min(w0 - w - (8 * d).toInt(), ((12 + slot * 28) * d).toInt())
+        val y = min(h0 - h - (8 * d).toInt(), (((if (land) 10 else 60) + slot * 36) * d).toInt())
+        return Rect(x, y, x + w, y + h)
+    }
+
+    private fun launchApp(pkg: String, cls: String, popup: Boolean, size: String, slot: Int) {
         val cn = ComponentName(pkg, cls)
-        val bounds = if (popup && r > l && b > t) Rect(l, t, r, b) else null
+        val bounds = if (popup) popupBounds(size, slot) else null
         try {
             var opts: Bundle? = null
             if (bounds != null) {
                 val o = ActivityOptions.makeBasic()
                 o.setLaunchBounds(bounds)
                 // Ask for a free-floating window where the system allows it (Samsung pop-up view).
-                windowModeSet = try {
+                Hub.windowModeSet = try {
                     ActivityOptions::class.java
                         .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
                         .invoke(o, 5)
@@ -288,43 +395,60 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- what the page can call ----------
+    /** Apps used in the last 3 hours and whether each is in front now, from usage access. */
+    private fun runningJson(): String {
+        if (!usageGranted(this)) return "null"
+        val now = System.currentTimeMillis()
+        val span = 3 * 3600_000L
+        synchronized(usage) {
+            try {
+                val um = getSystemService(UsageStatsManager::class.java)
+                val from = if (usageSince == 0L) now - span else usageSince
+                val events = um.queryEvents(from, now)
+                val e = UsageEvents.Event()
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(e)
+                    val t = e.eventType
+                    // 1 = resumed (in front), 2 = paused, 23 = stopped (in the background)
+                    if (t == 1 || t == 2 || t == 23) usage[e.packageName] = Pair(t, e.timeStamp)
+                }
+                usageSince = now
+            } catch (_: Exception) {}
+            val arr = JSONArray()
+            for ((pkg, st) in usage) {
+                if (now - st.second > span || pkg == packageName) continue
+                arr.put(JSONObject().put("pkg", pkg).put("fg", st.first == 1).put("t", st.second))
+            }
+            return arr.toString()
+        }
+    }
 
-    inner class Bridge {
+    // ---------- what the pages can call ----------
+
+    inner class MainBridge(private val who: String) : BaseBridge(this@MainActivity, who) {
         @JavascriptInterface
         fun loadApps() {
             io.execute {
                 val json = appsJson()
-                js("window.onApps&&onApps($json)")
+                Hub.views[who]?.let { js(it, "window.onApps&&onApps($json)") }
             }
         }
 
         @JavascriptInterface
-        fun launch(pkg: String, cls: String, popup: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            main.post { launchApp(pkg, cls, popup, l, t, r, b) }
+        fun launch(pkg: String, cls: String, popup: Boolean, size: String, slot: Int) {
+            main.post { launchApp(pkg, cls, popup, size, slot) }
         }
 
-        @JavascriptInterface
-        fun appInfo(pkg: String) =
-            start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+        @JavascriptInterface fun running(): String = runningJson()
 
         @JavascriptInterface
-        fun uninstall(pkg: String) = start(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
-
-        @JavascriptInterface
-        fun openSettings() = start(Intent(Settings.ACTION_SETTINGS))
-
-        @JavascriptInterface
-        fun homeSettings() = start(Intent(Settings.ACTION_HOME_SETTINGS))
+        fun openLauncherSettings() = start(Intent(this@MainActivity, SettingsActivity::class.java))
 
         @JavascriptInterface
         fun wallpaper() = start(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"))
 
-        @JavascriptInterface
-        fun notifications() { main.post { statusBarPanel("expandNotificationsPanel") } }
-
-        @JavascriptInterface
-        fun quickSettings() { main.post { statusBarPanel("expandSettingsPanel") } }
+        @JavascriptInterface fun notifications() { main.post { statusBarPanel("expandNotificationsPanel") } }
+        @JavascriptInterface fun quickSettings() { main.post { statusBarPanel("expandSettingsPanel") } }
 
         @JavascriptInterface
         fun setStatusBar(hidden: Boolean) {
@@ -332,6 +456,28 @@ class MainActivity : Activity() {
                 statusHidden = hidden
                 applyStatus()
                 sendInsets()
+            }
+        }
+
+        @JavascriptInterface fun setOverlay(on: Boolean) { main.post { this@MainActivity.setOverlay(on) } }
+
+        @JavascriptInterface
+        fun barExpand(open: Boolean) {
+            main.post {
+                if (barOpen != open) {
+                    barOpen = open
+                    layoutBar()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun barHeight(dp: Float) {
+            main.post {
+                if (dp > 0 && dp != barDp) {
+                    barDp = dp
+                    layoutBar()
+                }
             }
         }
 
@@ -349,27 +495,7 @@ class MainActivity : Activity() {
                 .toString()
         }
 
-        /** What the phone says about free-floating app windows, for the settings screen. */
         @JavascriptInterface
-        fun freeform(): String {
-            fun global(name: String) = try { Settings.Global.getInt(contentResolver, name, 0) != 0 } catch (_: Exception) { false }
-            return JSONObject()
-                .put("feature", packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT))
-                .put("setting", global("enable_freeform_support"))
-                .put("force", global("force_resizable_activities"))
-                .put("mode", windowModeSet ?: JSONObject.NULL)
-                .put("brand", Build.MANUFACTURER)
-                .put("sdk", Build.VERSION.SDK_INT)
-                .toString()
-        }
-
-        @JavascriptInterface
-        fun devOptions() = start(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-
-        @JavascriptInterface
-        fun vibrate() { main.post { web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
-
-        @JavascriptInterface
-        fun toast(message: String) { main.post { this@MainActivity.toast(message) } }
+        fun vibrate() { main.post { (Hub.views[who] ?: web).performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
     }
 }

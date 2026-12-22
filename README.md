@@ -21,9 +21,16 @@ version installs over the old one.
   of installed apps, their icons (served from `https://desk.icons/...`), launching apps
   full screen or in a pop-up window, opening system screens, and hiding the status bar.
 
+## Windows-style taskbar
+
+With **Appear on top** allowed, the taskbar, Start menu and calendar run in an overlay window,
+so they stay above app windows. With **Usage access** allowed, apps you have open show on the
+taskbar next to your pinned apps. App windows themselves use Samsung's pop-up frame; Android
+doesn't let a launcher draw its own title bar on other apps.
+
 ## Options
 
-Long-press the desktop and pick **Launcher settings**: style (Windows or Luxury glass),
+Long-press the desktop and pick **Launcher settings** (it opens as its own screen): style (Windows or Luxury glass),
 wallpaper (or your phone's own), accent color, theme, icon size and shape, taskbar
 alignment and icon size, pop-up windows and their size, hiding the notification bar,
 swipe gestures, and transparency and animation effects.
