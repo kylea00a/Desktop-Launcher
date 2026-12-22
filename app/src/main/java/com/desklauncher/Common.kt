@@ -94,7 +94,7 @@ open class BaseBridge(protected val act: Activity, private val who: String) {
             val cn = android.content.ComponentName(act, WindowBarService::class.java).flattenToString()
             try {
                 if (Build.VERSION.SDK_INT < 30) throw IllegalStateException()
-                act.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS)
+                act.startActivity(Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
                     .putExtra(Intent.EXTRA_COMPONENT_NAME, cn)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (_: Exception) {
