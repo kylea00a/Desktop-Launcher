@@ -88,7 +88,20 @@ open class BaseBridge(protected val act: Activity, private val who: String) {
             } catch (_: Exception) {}
         }
     }
-    @JavascriptInterface fun accessibilitySettings() = start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    /** Opens Desk Launcher's own title-bar switch in Accessibility, or the Accessibility list where that page isn't available. */
+    @JavascriptInterface fun accessibilitySettings() {
+        main.post {
+            val cn = android.content.ComponentName(act, WindowBarService::class.java).flattenToString()
+            try {
+                if (Build.VERSION.SDK_INT < 30) throw IllegalStateException()
+                act.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS)
+                    .putExtra(Intent.EXTRA_COMPONENT_NAME, cn)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+                start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+    }
     @JavascriptInterface fun ownAppInfo() = appInfo(act.packageName)
 
     @JavascriptInterface

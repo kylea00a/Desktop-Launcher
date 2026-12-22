@@ -711,7 +711,7 @@ function renderSettings(host){
  <p class="note" style="margin:0 0 6px">Adds a bar with minimize, maximize and close on top of each pop-up window. Drag the bar to move the window, and double-tap it to maximize. It presses Samsung's own pop-up buttons for you, so it may stop working after a Samsung update.</p>
  ${A&&A.barsEnabled?`<div class="permrow"><span>Title bars: ${A.barsEnabled()?'<span class="ok">on</span>':'off'}</span></div>
  ${A.barsEnabled()?'':`<button class="tg" data-bars="info"><span>1. Allow restricted settings<small>In App info, tap the three dots at the top right, then Allow restricted settings</small></span>${ic('fwd')}</button>
- <button class="tg" data-bars="a11y"><span>2. Switch on the title bars<small>Accessibility, Installed apps, Desk Launcher window bars, then switch it on</small></span>${ic('fwd')}</button>`}`:''}
+ <button class="tg" data-bars="a11y"><span>2. Switch on the title bars<small>Opens the Desk Launcher window bars switch. Turn it on</small></span>${ic('fwd')}</button>`}`:''}
  ${A&&A.barsReport&&A.barsReport()?`<div class="lbl">Last title bar attempt</div><pre class="rep">${esc(A.barsReport())}</pre><button class="tg" data-bars="copy"><span>Copy this report<small>Paste it in our chat so I can fix the buttons</small></span>${ic('doc')}</button>`:''}
 `:''}
  <h4>Screen</h4>
